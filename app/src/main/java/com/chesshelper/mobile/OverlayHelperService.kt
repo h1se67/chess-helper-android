@@ -35,12 +35,26 @@ class OverlayHelperService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
         }
 
         windowManager.addView(overlayView, params)
     }
 
     fun getOverlayView(): ArrowOverlayView? = overlayView
+
+    fun updateMoveArrow(fromCol: Int, fromRow: Int, toCol: Int, toRow: Int) {
+        overlayView?.post {
+            overlayView?.setMoveCells(fromCol, fromRow, toCol, toRow)
+        }
+    }
+
+    fun clearMoveArrow() {
+        overlayView?.post {
+            overlayView?.clearMove()
+        }
+    }
 
     private fun startForegroundNotif() {
         val channelId = "chess_helper_channel"
@@ -63,10 +77,15 @@ class OverlayHelperService : Service() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         instance = null
-        overlayView?.let { windowManager.removeView(it) }
+        overlayView?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
+            }
+        }
         overlayView = null
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
