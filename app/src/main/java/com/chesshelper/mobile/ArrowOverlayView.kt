@@ -69,7 +69,7 @@ class ArrowOverlayView(context: Context) : View(context) {
         val sqSize = drawSize / 8f
 
         // Поднимаем стрелку вверх на 1 клетку (-sqSize) + ручная поправка verticalOffsetPx
-        val drawTop = rect.top - sqSize + verticalOffsetPx
+        val drawTop = rect.top + verticalOffsetPx
         val adjustedBoard = RectF(drawLeft, drawTop, drawLeft + drawSize, drawTop + drawSize)
 
         val fromPt = squareCenter(move.substring(0, 2), adjustedBoard, sqSize, isFlipped)
