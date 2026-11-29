@@ -23,13 +23,14 @@ class ChessAccessibilityService : AccessibilityService() {
     private var movedTurnKey = ""
     private var wasRunning = false
     private var moveJob: Job? = null
+    private var activeRequestKey = ""
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
             if (prefs.getBoolean("running", false)) {
                 evaluateCurrentScreen(force = false)
-                mainHandler.postDelayed(this, 650L)
+                mainHandler.postDelayed(this, 800L)
             }
         }
     }
@@ -39,7 +40,7 @@ class ChessAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.postDelayed(pollRunnable, 350L)
+        mainHandler.postDelayed(pollRunnable, 400L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -49,7 +50,9 @@ class ChessAccessibilityService : AccessibilityService() {
         if (!isRunning) {
             wasRunning = false
             lastTurnKey = ""
+            activeRequestKey = ""
             moveJob?.cancel()
+            moveJob = null
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             return
         }
@@ -58,7 +61,7 @@ class ChessAccessibilityService : AccessibilityService() {
         wasRunning = true
 
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.postDelayed(pollRunnable, 650L)
+        mainHandler.postDelayed(pollRunnable, 800L)
 
         evaluateCurrentScreen(force = justStarted)
     }
@@ -88,21 +91,18 @@ class ChessAccessibilityService : AccessibilityService() {
         val medianSq = widths[widths.size / 2]
         val screenWidth = resources.displayMetrics.widthPixels.toFloat()
 
-        // На экранах Chess.com доска обычно идёт от левого края до правого (во всю ширину экрана)
-        val fullWidth = screenWidth > 0f && medianSq * 8f >= screenWidth * 0.75f
+        val fullWidth = screenWidth > 0f && medianSq * 8f >= screenWidth * 0.72f
         val boardLeft = 0f
         val boardSize = if (fullWidth) screenWidth else medianSq * 8f
         val sqSize = boardSize / 8f
 
-        // Берём только узлы внутри реальной зоны доски по вертикали
         val tops = rawPieces.map { it.rect.top.toFloat() }.sorted()
         val medianTop = tops[tops.size / 2]
-        val pieces = rawPieces.filter { abs(it.rect.centerY() - medianTop) <= boardSize * 0.75f }
+        val pieces = rawPieces.filter { abs(it.rect.centerY() - medianTop) <= boardSize * 0.85f }
         if (pieces.size < 2) return
 
-        // Вычисляем стабильный верхний край доски по центрам фигур и их предполагаемой строке сетки
         val estimatedTops = pieces.map { p ->
-            val approxRow = ((p.rect.centerY() - (medianTop - boardSize * 0.4f)) / sqSize)
+            val approxRow = ((p.rect.centerY() - (medianTop - boardSize * 0.45f)) / sqSize)
                 .toInt()
                 .coerceIn(0, 7)
             p.rect.centerY() - (approxRow + 0.5f) * sqSize
@@ -147,9 +147,13 @@ class ChessAccessibilityService : AccessibilityService() {
         val posKey = posKeys.joinToString(",")
         val turnKey = "$posKey|$bottomColor"
 
-        if (!force && turnKey == lastTurnKey && moveJob?.isActive == true) return
-        if (!force && turnKey == lastTurnKey) return
+        // Если уже идёт запрос ровно под этот же turnKey — не сбиваем его
+        if (!force && turnKey == activeRequestKey && moveJob?.isActive == true) return
+        // Если позиция уже обработана и запрос завершён — пропускаем
+        if (!force && turnKey == lastTurnKey && moveJob?.isActive != true) return
+
         lastTurnKey = turnKey
+        activeRequestKey = turnKey
 
         val fenBoard = buildString {
             for (r in 7 downTo 0) {
@@ -182,12 +186,19 @@ class ChessAccessibilityService : AccessibilityService() {
                 ChessEngineClient.analyzeFen(fen, depth)
             } catch (_: Exception) {
                 null
-            } ?: return@launch
+            }
 
             withContext(Dispatchers.Main) {
+                if (activeRequestKey == turnKey) {
+                    activeRequestKey = ""
+                }
                 if (lastTurnKey != turnKey) return@withContext
 
                 val overlay = OverlayHelperService.instance?.getOverlayView()
+                if (result == null) {
+                    return@withContext
+                }
+
                 if (showArrow) {
                     overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
                 } else {
@@ -255,6 +266,7 @@ class ChessAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        activeRequestKey = ""
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
@@ -262,6 +274,7 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        activeRequestKey = ""
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
         scope.cancel()
