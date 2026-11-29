@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.*
@@ -14,19 +16,56 @@ import kotlin.math.abs
 class ChessAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     private var lastTurnKey = ""
     private var movedTurnKey = ""
+    private var wasRunning = false
     private var moveJob: Job? = null
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("running", false)) {
+                evaluateCurrentScreen(force = false)
+                mainHandler.postDelayed(this, 700L)
+            }
+        }
+    }
 
     data class PieceItem(val color: Char, val type: Char, val rect: Rect)
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.postDelayed(pollRunnable, 400L)
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("running", false)) {
+        val isRunning = prefs.getBoolean("running", false)
+
+        if (!isRunning) {
+            wasRunning = false
             lastTurnKey = ""
+            moveJob?.cancel()
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             return
         }
+
+        // Если только что включили во время игры — принудительно пересчитываем текущую позицию
+        val justStarted = !wasRunning
+        wasRunning = true
+
+        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.postDelayed(pollRunnable, 700L)
+
+        evaluateCurrentScreen(force = justStarted)
+    }
+
+    private fun evaluateCurrentScreen(force: Boolean) {
+        val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("running", false)) return
 
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString().orEmpty()
@@ -41,7 +80,6 @@ class ChessAccessibilityService : AccessibilityService() {
         collectPieces(root, rawPieces)
         if (rawPieces.size < 2) return
 
-        // Берём медианный размер клетки, чтобы случайный крупный/мелкий узел не сбил sqSize
         val widths = rawPieces.map { it.rect.width().toFloat() }
             .filter { it in 28f..260f }
             .sorted()
@@ -49,7 +87,6 @@ class ChessAccessibilityService : AccessibilityService() {
         val sqSize = widths[widths.size / 2]
         val boardSize = sqSize * 8f
 
-        // Отсекаем случайные иконки взятых фигур/нотации, которые стоят сильно ниже или выше основной доски
         val medianTop = rawPieces.map { it.rect.top.toFloat() }.sorted()[rawPieces.size / 2]
         val pieces = rawPieces.filter { abs(it.rect.top - medianTop) <= boardSize * 1.15f }
         if (pieces.size < 2) return
@@ -62,7 +99,6 @@ class ChessAccessibilityService : AccessibilityService() {
             if (p.rect.top < minY) minY = p.rect.top.toFloat()
         }
 
-        // Если доска растянута почти на всю ширину экрана, выравниваем левый край к 0f
         val alignedLeft = if (minX in 0f..(sqSize * 0.6f) && screenWidth > 0f) 0f else minX
         val alignedBoardSize = if (alignedLeft == 0f && abs(screenWidth - boardSize) < sqSize * 0.6f) {
             screenWidth
@@ -70,7 +106,6 @@ class ChessAccessibilityService : AccessibilityService() {
             boardSize
         }
         val effectiveSqSize = alignedBoardSize / 8f
-
         val boardRect = RectF(alignedLeft, minY, alignedLeft + alignedBoardSize, minY + alignedBoardSize)
 
         var whiteY = 0f
@@ -105,11 +140,9 @@ class ChessAccessibilityService : AccessibilityService() {
         posKeys.sort()
         val posKey = posKeys.joinToString(",")
         val turnKey = "$posKey|$bottomColor"
-        if (turnKey == lastTurnKey) return
-        lastTurnKey = turnKey
 
-        // Сбрасываем старую стрелку на время расчёта нового хода, чтобы она не висела от прошлой позиции
-        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
+        if (!force && turnKey == lastTurnKey) return
+        lastTurnKey = turnKey
 
         val fenBoard = buildString {
             for (r in 7 downTo 0) {
@@ -216,12 +249,14 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         moveJob?.cancel()
+        mainHandler.removeCallbacks(pollRunnable)
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         moveJob?.cancel()
+        mainHandler.removeCallbacks(pollRunnable)
         scope.cancel()
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
     }
