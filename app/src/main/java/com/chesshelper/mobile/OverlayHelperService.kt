@@ -3,6 +3,7 @@ package com.chesshelper.mobile
 import android.app.*
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
@@ -44,15 +45,21 @@ class OverlayHelperService : Service() {
 
     fun getOverlayView(): ArrowOverlayView? = overlayView
 
-    fun updateMoveArrow(fromCol: Int, fromRow: Int, toCol: Int, toRow: Int) {
+    fun updateMoveArrow(
+        boardRect: RectF,
+        bestMove: String?,
+        isFlipped: Boolean,
+        evalText: String = "",
+        whiteRatio: Float = 0.5f
+    ) {
         overlayView?.post {
-            overlayView?.setMoveCells(fromCol, fromRow, toCol, toRow)
+            overlayView?.updateState(boardRect, bestMove, isFlipped, evalText, whiteRatio)
         }
     }
 
     fun clearMoveArrow() {
         overlayView?.post {
-            overlayView?.clearMove()
+            overlayView?.clearArrow()
         }
     }
 
