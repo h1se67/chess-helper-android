@@ -22,22 +22,39 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("running", false)) return
-
-        val root = rootInActiveWindow ?: return
-        val pkg = root.packageName?.toString().orEmpty()
-        if (!pkg.contains("chess", ignoreCase = true) && !pkg.contains("chrome", ignoreCase = true) && !pkg.contains("kiwi", ignoreCase = true)) {
+        if (!prefs.getBoolean("running", false)) {
+            lastTurnKey = ""
+            OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             return
         }
 
-        val pieces = mutableListOf<PieceItem>()
-        collectPieces(root, pieces)
-        if (pieces.size < 2) return
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString().orEmpty()
+        if (!pkg.contains("chess", ignoreCase = true) &&
+            !pkg.contains("chrome", ignoreCase = true) &&
+            !pkg.contains("kiwi", ignoreCase = true)
+        ) {
+            return
+        }
 
-        val sqSize = pieces[0].rect.width().toFloat()
-        if (sqSize < 20f) return
+        val rawPieces = mutableListOf<PieceItem>()
+        collectPieces(root, rawPieces)
+        if (rawPieces.size < 2) return
+
+        // Берём медианный размер клетки, чтобы случайный крупный/мелкий узел не сбил sqSize
+        val widths = rawPieces.map { it.rect.width().toFloat() }
+            .filter { it in 28f..260f }
+            .sorted()
+        if (widths.isEmpty()) return
+        val sqSize = widths[widths.size / 2]
         val boardSize = sqSize * 8f
 
+        // Отсекаем случайные иконки взятых фигур/нотации, которые стоят сильно ниже или выше основной доски
+        val medianTop = rawPieces.map { it.rect.top.toFloat() }.sorted()[rawPieces.size / 2]
+        val pieces = rawPieces.filter { abs(it.rect.top - medianTop) <= boardSize * 1.15f }
+        if (pieces.size < 2) return
+
+        val screenWidth = resources.displayMetrics.widthPixels.toFloat()
         var minX = Float.MAX_VALUE
         var minY = Float.MAX_VALUE
         for (p in pieces) {
@@ -45,8 +62,16 @@ class ChessAccessibilityService : AccessibilityService() {
             if (p.rect.top < minY) minY = p.rect.top.toFloat()
         }
 
-        // Выравнивание левого верхнего угла доски по сетке клеток
-        val boardRect = RectF(minX, minY, minX + boardSize, minY + boardSize)
+        // Если доска растянута почти на всю ширину экрана, выравниваем левый край к 0f
+        val alignedLeft = if (minX in 0f..(sqSize * 0.6f) && screenWidth > 0f) 0f else minX
+        val alignedBoardSize = if (alignedLeft == 0f && abs(screenWidth - boardSize) < sqSize * 0.6f) {
+            screenWidth
+        } else {
+            boardSize
+        }
+        val effectiveSqSize = alignedBoardSize / 8f
+
+        val boardRect = RectF(alignedLeft, minY, alignedLeft + alignedBoardSize, minY + alignedBoardSize)
 
         var whiteY = 0f
         var whiteCnt = 0
@@ -68,8 +93,8 @@ class ChessAccessibilityService : AccessibilityService() {
         val posKeys = mutableListOf<String>()
 
         for (p in pieces) {
-            val col = ((p.rect.centerX() - boardRect.left) / sqSize).toInt().coerceIn(0, 7)
-            val row = ((p.rect.centerY() - boardRect.top) / sqSize).toInt().coerceIn(0, 7)
+            val col = ((p.rect.centerX() - boardRect.left) / effectiveSqSize).toInt().coerceIn(0, 7)
+            val row = ((p.rect.centerY() - boardRect.top) / effectiveSqSize).toInt().coerceIn(0, 7)
             val fileIdx = if (!isFlipped) col else (7 - col)
             val rankIdx = if (!isFlipped) (7 - row) else row
             val ch = if (p.color == 'w') p.type.uppercaseChar() else p.type.lowercaseChar()
@@ -82,6 +107,9 @@ class ChessAccessibilityService : AccessibilityService() {
         val turnKey = "$posKey|$bottomColor"
         if (turnKey == lastTurnKey) return
         lastTurnKey = turnKey
+
+        // Сбрасываем старую стрелку на время расчёта нового хода, чтобы она не висела от прошлой позиции
+        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
 
         val fenBoard = buildString {
             for (r in 7 downTo 0) {
@@ -109,22 +137,29 @@ class ChessAccessibilityService : AccessibilityService() {
         val autoMove = prefs.getBoolean("autoMove", true)
 
         moveJob?.cancel()
-        moveJob = scope.launch {
-            val result = ChessEngineClient.analyzeFen(fen, depth) ?: return@launch
-            if (lastTurnKey != turnKey) return@launch
+        moveJob = scope.launch(Dispatchers.IO) {
+            val result = try {
+                ChessEngineClient.analyzeFen(fen, depth)
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
 
-            val overlay = OverlayHelperService.instance?.getOverlayView()
-            if (showArrow) {
-                overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
-            } else {
-                overlay?.clearArrow()
-            }
+            withContext(Dispatchers.Main) {
+                if (lastTurnKey != turnKey) return@withContext
 
-            if (autoMove && movedTurnKey != turnKey) {
-                delay(delayMs)
-                if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
-                    movedTurnKey = turnKey
-                    performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
+                val overlay = OverlayHelperService.instance?.getOverlayView()
+                if (showArrow) {
+                    overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
+                } else {
+                    overlay?.clearArrow()
+                }
+
+                if (autoMove && movedTurnKey != turnKey) {
+                    delay(delayMs)
+                    if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
+                        movedTurnKey = turnKey
+                        performSwipeMove(result.bestMove, boardRect, effectiveSqSize, isFlipped)
+                    }
                 }
             }
         }
@@ -137,7 +172,7 @@ class ChessAccessibilityService : AccessibilityService() {
         if (parsed != null) {
             val r = Rect()
             node.getBoundsInScreen(r)
-            if (r.width() in 25..240 && abs(r.width() - r.height()) < r.width() * 0.3) {
+            if (r.width() in 28..260 && abs(r.width() - r.height()) < r.width() * 0.3) {
                 out.add(PieceItem(parsed.first, parsed.second, r))
             }
         }
@@ -164,7 +199,6 @@ class ChessAccessibilityService : AccessibilityService() {
         return color to type
     }
 
-    // Автоматический жест перетаскивания фигуры по стрелке (1 ход за нижнюю сторону)
     private fun performSwipeMove(uci: String, boardRect: RectF, sqSize: Float, isFlipped: Boolean) {
         if (uci.length < 4) return
         val from = ArrowOverlayView.squareCenter(uci.substring(0, 2), boardRect, sqSize, isFlipped)
@@ -182,10 +216,13 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         moveJob?.cancel()
+        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        moveJob?.cancel()
         scope.cancel()
+        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
     }
 }
