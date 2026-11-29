@@ -15,7 +15,7 @@ class ArrowOverlayView(context: Context) : View(context) {
     private var evalText: String = ""
     private var whiteRatio: Float = 0.5f
 
-    // Если нужно вручную подтянуть стрелку вверх/вниз по вертикали, поменяй это число (в пикселях)
+    // Дополнительная ручная подстройка вверх/вниз в пикселях (если понадобится докрутить)
     var verticalOffsetPx: Float = 0f
 
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -67,7 +67,9 @@ class ArrowOverlayView(context: Context) : View(context) {
         val drawLeft = if (fullWidthBoard && screenW > 0f) 0f else rect.left
         val drawSize = if (fullWidthBoard && screenW > 0f) screenW else rect.width()
         val sqSize = drawSize / 8f
-        val drawTop = rect.top + verticalOffsetPx
+
+        // Поднимаем стрелку вверх на 1 клетку (-sqSize) + ручная поправка verticalOffsetPx
+        val drawTop = rect.top - sqSize + verticalOffsetPx
         val adjustedBoard = RectF(drawLeft, drawTop, drawLeft + drawSize, drawTop + drawSize)
 
         val fromPt = squareCenter(move.substring(0, 2), adjustedBoard, sqSize, isFlipped)
