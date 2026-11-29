@@ -1,1 +1,64 @@
+name: Build ChessHelper APK with Stockfish
 
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Set up Android NDK
+        id: setup_ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+          link-to-sdk: true
+
+      - name: Build Stockfish for arm64-v8a
+        run: |
+          set -e
+          rm -rf /tmp/sf-build
+          git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/sf-build/Stockfish
+          cd /tmp/sf-build/Stockfish/src
+
+          NDK="${{ steps.setup_ndk.outputs.ndk-path }}"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN:$PATH"
+          export CC="aarch64-linux-android26-clang"
+          export CXX="aarch64-linux-android26-clang++"
+          export AR="llvm-ar"
+          export RANLIB="llvm-ranlib"
+          export STRIP="llvm-strip"
+
+          make -j$(nproc) profile-build ARCH=armv8 COMP=clang CXXFLAGS="-stdlib=libc++" LDFLAGS="-stdlib=libc++ -static-libstdc++" || \
+          make -j$(nproc) build ARCH=armv8 COMP=clang CXXFLAGS="-stdlib=libc++" LDFLAGS="-stdlib=libc++ -static-libstdc++"
+
+          mkdir -p "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a"
+          cp stockfish "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          chmod 755 "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+          ls -lh "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChessHelper-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
