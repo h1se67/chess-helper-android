@@ -112,9 +112,7 @@ class MainActivity : AppCompatActivity() {
         val overlayOk = Settings.canDrawOverlays(this)
         val accOk = isAccessibilityEnabled()
         tvPermStatus.text = buildString {
-            append(if (overlayOk) "✔ Наложение поверх окон: ВКЛ
-" else "✖ Наложение поверх окон: ВЫКЛ
-")
+            append(if (overlayOk) "✔ Наложение поверх окон: ВКЛ\n" else "✖ Наложение поверх окон: ВЫКЛ\n")
             append(if (accOk) "✔ Спец. возможности (Автоход): ВКЛ" else "✖ Спец. возможности (Автоход): ВЫКЛ")
         }
     }
