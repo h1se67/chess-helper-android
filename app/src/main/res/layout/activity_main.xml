@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#111827"
+    android:padding="18dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="♟ Chess Helper Android"
+            android:textColor="#22C55E"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:gravity="center"
+            android:layout_marginBottom="16dp" />
+
+        <TextView
+            android:id="@+id/tvPermStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1F2937"
+            android:padding="12dp"
+            android:textColor="#F3F4F6"
+            android:textSize="14sp"
+            android:text="Проверка разрешений..."
+            android:layout_marginBottom="12dp" />
+
+        <Button
+            android:id="@+id/btnOverlayPerm"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="1. Разрешить поверх других окон"
+            android:backgroundTint="#374151"
+            android:textColor="#FFFFFF"
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnAccPerm"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="2. Включить спец. возможности (Автоход)"
+            android:backgroundTint="#374151"
+            android:textColor="#FFFFFF"
+            android:layout_marginBottom="14dp" />
+
+        <TextView
+            android:id="@+id/tvDepth"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Глубина анализа: 12"
+            android:textColor="#CBD5E1"
+            android:textSize="14sp" />
+
+        <SeekBar
+            android:id="@+id/seekDepth"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="18"
+            android:progress="12"
+            android:layout_marginBottom="10dp" />
+
+        <TextView
+            android:id="@+id/tvDelay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Задержка автохода: 350 мс"
+            android:textColor="#CBD5E1"
+            android:textSize="14sp" />
+
+        <SeekBar
+            android:id="@+id/seekDelay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="2000"
+            android:progress="350"
+            android:layout_marginBottom="12dp" />
+
+        <CheckBox
+            android:id="@+id/cbShowArrow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Показывать зелёную стрелку"
+            android:textColor="#F3F4F6"
+            android:checked="true" />
+
+        <CheckBox
+            android:id="@+id/cbAutoMove"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Автоход по стрелке (только низ)"
+            android:textColor="#F3F4F6"
+            android:checked="true"
+            android:layout_marginBottom="16dp" />
+
+        <Button
+            android:id="@+id/btnStartOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:text="▶ ЗАПУСТИТЬ ПОВЕРХ CHESS.COM"
+            android:textStyle="bold"
+            android:backgroundTint="#22C55E"
+            android:textColor="#052E16"
+            android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnStopOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="⏹ ОСТАНОВИТЬ"
+            android:textStyle="bold"
+            android:backgroundTint="#EF4444"
+            android:textColor="#FFFFFF" />
+
+    </LinearLayout>
+</ScrollView>
