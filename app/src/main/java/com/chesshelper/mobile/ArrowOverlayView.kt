@@ -9,82 +9,110 @@ import kotlin.math.sin
 
 class ArrowOverlayView(context: Context) : View(context) {
 
-    private var fromCol: Int? = null
-    private var fromRow: Int? = null
-    private var toCol: Int? = null
-    private var toRow: Int? = null
+    private var boardRect: RectF? = null
+    private var bestMove: String? = null
+    private var isFlipped: Boolean = false
+    private var evalText: String = ""
+    private var whiteRatio: Float = 0.5f
 
-    // Подстрой под высоту блока над доской на твоём экране (например, 0.25f..0.33f от высоты экрана)
-    var boardTopRatio: Float = 0.28f
-    var boardTopOffsetPx: Float = 0f
+    // Если нужно вручную подтянуть стрелку вверх/вниз по вертикали, поменяй это число (в пикселях)
+    var verticalOffsetPx: Float = 0f
 
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 255, 170, 0)
+        color = Color.argb(225, 255, 170, 0)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
     private val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(235, 255, 140, 0)
+        color = Color.argb(245, 255, 130, 0)
         style = Paint.Style.FILL
     }
 
-    fun setMoveCells(fCol: Int, fRow: Int, tCol: Int, tRow: Int) {
-        if (fCol !in 0..7 || fRow !in 0..7 || tCol !in 0..7 || tRow !in 0..7) {
-            clearMove()
-            return
-        }
-        fromCol = fCol
-        fromRow = fRow
-        toCol = tCol
-        toRow = tRow
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        textSize = 36f
+        setShadowLayer(4f, 0f, 2f, Color.BLACK)
+    }
+
+    fun updateState(
+        rect: RectF,
+        move: String?,
+        flipped: Boolean,
+        evaluation: String = "",
+        ratio: Float = 0.5f
+    ) {
+        boardRect = RectF(rect)
+        bestMove = move?.trim()?.lowercase()
+        isFlipped = flipped
+        evalText = evaluation
+        whiteRatio = ratio.coerceIn(0f, 1f)
         invalidate()
     }
 
-    fun clearMove() {
-        fromCol = null
-        fromRow = null
-        toCol = null
-        toRow = null
+    fun clearArrow() {
+        bestMove = null
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val fc = fromCol ?: return
-        val fr = fromRow ?: return
-        val tc = toCol ?: return
-        val tr = toRow ?: return
+        val rect = boardRect ?: return
+        val move = bestMove ?: return
+        if (move.length < 4) return
 
-        val boardLeft = 0f
-        val boardSize = width.toFloat()
-        val cellSize = boardSize / 8f
-        val boardTop = (height * boardTopRatio) + boardTopOffsetPx
+        val screenW = width.toFloat()
+        val fullWidthBoard = rect.width() >= screenW * 0.85f
+        val drawLeft = if (fullWidthBoard && screenW > 0f) 0f else rect.left
+        val drawSize = if (fullWidthBoard && screenW > 0f) screenW else rect.width()
+        val sqSize = drawSize / 8f
+        val drawTop = rect.top + verticalOffsetPx
+        val adjustedBoard = RectF(drawLeft, drawTop, drawLeft + drawSize, drawTop + drawSize)
 
-        val startX = boardLeft + (fc + 0.5f) * cellSize
-        val startY = boardTop + (fr + 0.5f) * cellSize
-        val endX = boardLeft + (tc + 0.5f) * cellSize
-        val endY = boardTop + (tr + 0.5f) * cellSize
+        val fromPt = squareCenter(move.substring(0, 2), adjustedBoard, sqSize, isFlipped)
+        val toPt = squareCenter(move.substring(2, 4), adjustedBoard, sqSize, isFlipped)
 
-        arrowPaint.strokeWidth = cellSize * 0.14f
-        canvas.drawLine(startX, startY, endX, endY, arrowPaint)
+        arrowPaint.strokeWidth = sqSize * 0.14f
+        canvas.drawLine(fromPt.x, fromPt.y, toPt.x, toPt.y, arrowPaint)
 
-        val angle = atan2((endY - startY).toDouble(), (endX - startX).toDouble())
-        val headLen = cellSize * 0.36f
+        val angle = atan2((toPt.y - fromPt.y).toDouble(), (toPt.x - fromPt.x).toDouble())
+        val headLen = sqSize * 0.36f
         val spread = Math.toRadians(28.0)
 
-        val x1 = (endX - headLen * cos(angle - spread)).toFloat()
-        val y1 = (endY - headLen * sin(angle - spread)).toFloat()
-        val x2 = (endX - headLen * cos(angle + spread)).toFloat()
-        val y2 = (endY - headLen * sin(angle + spread)).toFloat()
+        val x1 = (toPt.x - headLen * cos(angle - spread)).toFloat()
+        val y1 = (toPt.y - headLen * sin(angle - spread)).toFloat()
+        val x2 = (toPt.x - headLen * cos(angle + spread)).toFloat()
+        val y2 = (toPt.y - headLen * sin(angle + spread)).toFloat()
 
         val headPath = Path().apply {
-            moveTo(endX, endY)
+            moveTo(toPt.x, toPt.y)
             lineTo(x1, y1)
             lineTo(x2, y2)
             close()
         }
         canvas.drawPath(headPath, headPaint)
+
+        if (evalText.isNotBlank()) {
+            val badgeY = (adjustedBoard.top - 14f).coerceAtLeast(48f)
+            canvas.drawText(evalText, adjustedBoard.left + 16f, badgeY, textPaint)
+        }
+    }
+
+    companion object {
+        fun squareCenter(uciSquare: String, boardRect: RectF, sqSize: Float, isFlipped: Boolean): PointF {
+            val fileChar = uciSquare.getOrNull(0) ?: 'e'
+            val rankChar = uciSquare.getOrNull(1) ?: '2'
+
+            val fileIdx = (fileChar - 'a').coerceIn(0, 7)
+            val rankIdx = (rankChar - '1').coerceIn(0, 7)
+
+            val col = if (!isFlipped) fileIdx else (7 - fileIdx)
+            val row = if (!isFlipped) (7 - rankIdx) else rankIdx
+
+            val x = boardRect.left + (col + 0.5f) * sqSize
+            val y = boardRect.top + (row + 0.5f) * sqSize
+            return PointF(x, y)
+        }
     }
 }
