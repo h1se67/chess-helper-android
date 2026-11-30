@@ -1,6 +1,7 @@
 package com.chesshelper.mobile
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,22 +40,33 @@ object ChessEngineClient {
         return candidates.firstOrNull { it.exists() && it.canExecute() }
     }
 
-    private fun ensureLocalEngine(context: Context): Boolean {
-        if (process != null && writer != null && reader != null) {
-            try {
-                writer?.write("isready\n")
-                writer?.flush()
-                val deadline = System.currentTimeMillis() + 1500L
-                while (System.currentTimeMillis() < deadline) {
-                    val line = reader?.readLine() ?: break
-                    if (line.trim() == "readyok") return true
-                }
-            } catch (_: Exception) {
-                destroyLocalEngine()
+    private fun waitForToken(inp: BufferedReader, token: String, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val line = inp.readLine() ?: return false
+            if (line.trim() == token) {
+                return true
             }
         }
+        return false
+    }
 
-        destroyLocalEngine()
+    private fun ensureLocalEngine(context: Context): Boolean {
+        val existingOut = writer
+        val existingIn = reader
+        val existingProc = process
+        if (existingProc != null && existingOut != null && existingIn != null) {
+            try {
+                existingOut.write("isready\n")
+                existingOut.flush()
+                if (waitForToken(existingIn, "readyok", 1500L)) {
+                    return true
+                }
+            } catch (_: Exception) {
+            }
+            destroyLocalEngine()
+        }
+
         val bin = findStockfishBinary(context) ?: return false
 
         return try {
@@ -65,20 +77,15 @@ object ChessEngineClient {
             val inp = BufferedReader(InputStreamReader(proc.inputStream))
 
             out.write("uci\n")
-            out.write("isready\n")
             out.flush()
-
-            var gotReady = false
-            val deadline = System.currentTimeMillis() + 3000L
-            while (System.currentTimeMillis() < deadline) {
-                val line = inp.readLine() ?: break
-                if (line.trim() == "readyok") {
-                    gotReady = true
-                    break
-                }
+            if (!waitForToken(inp, "uciok", 2500L)) {
+                proc.destroyForcibly()
+                return false
             }
 
-            if (!gotReady) {
+            out.write("isready\n")
+            out.flush()
+            if (!waitForToken(inp, "readyok", 2500L)) {
                 proc.destroyForcibly()
                 return false
             }
@@ -86,8 +93,10 @@ object ChessEngineClient {
             process = proc
             writer = out
             reader = inp
+            Log.d("ChessHelper", "Local Stockfish ready: ${bin.absolutePath}")
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("ChessHelper", "Failed to start local Stockfish", e)
             destroyLocalEngine()
             false
         }
@@ -126,7 +135,7 @@ object ChessEngineClient {
 
             val out = writer ?: return@withTimeoutOrNull null
             val inp = reader ?: return@withTimeoutOrNull null
-            val targetDepth = depth.coerceIn(6, 16)
+            val targetDepth = depth.coerceIn(6, 15)
             val isBlackTurn = fen.split(" ").getOrNull(1) == "b"
 
             var lastCpPawns: Float? = null
@@ -134,13 +143,19 @@ object ChessEngineClient {
             var bestMove = ""
 
             try {
-                out.write("stop\n")
+                out.write("isready\n")
+                out.flush()
+                if (!waitForToken(inp, "readyok", 1500L)) {
+                    destroyLocalEngine()
+                    return@withTimeoutOrNull null
+                }
+
                 out.write("ucinewgame\n")
                 out.write("position fen $fen\n")
                 out.write("go depth $targetDepth\n")
                 out.flush()
 
-                val deadline = System.currentTimeMillis() + 3800L
+                val deadline = System.currentTimeMillis() + 3600L
                 while (System.currentTimeMillis() < deadline) {
                     val line = inp.readLine() ?: break
                     val trimmed = line.trim()
@@ -168,12 +183,17 @@ object ChessEngineClient {
                         break
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.e("ChessHelper", "Local Stockfish analysis error", e)
                 destroyLocalEngine()
                 return@withTimeoutOrNull null
             }
 
-            if (bestMove.length < 4 || bestMove == "(none)") return@withTimeoutOrNull null
+            if (bestMove.length < 4 || bestMove == "(none)") {
+                Log.d("ChessHelper", "Local Stockfish returned no move; resetting process")
+                destroyLocalEngine()
+                return@withTimeoutOrNull null
+            }
 
             val mate = lastMateMoves
             if (mate != null) {
@@ -202,6 +222,7 @@ object ChessEngineClient {
         if (context != null) {
             val localResult = analyzeWithLocalStockfish(context.applicationContext, fen, depth)
             if (localResult != null) {
+                Log.d("ChessHelper", "Engine source=local best=${localResult.bestMove}")
                 return@withContext localResult
             }
         }
