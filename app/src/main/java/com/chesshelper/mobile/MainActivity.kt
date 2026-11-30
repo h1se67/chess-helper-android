@@ -133,7 +133,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(btnStopNow)
 
         val scroll = ScrollView(this).apply {
-            fillViewport = true
+            isFillViewport = true
             addView(root)
         }
         setContentView(scroll)
