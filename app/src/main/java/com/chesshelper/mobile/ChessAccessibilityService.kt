@@ -36,7 +36,7 @@ class ChessAccessibilityService : AccessibilityService() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("running", false)) {
+            if (prefs.getBoolean("running", true)) {
                 bindOverlayRescan()
                 evaluateCurrentScreen(force = false)
                 mainHandler.postDelayed(this, 700L)
@@ -77,7 +77,7 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
-        val isRunning = prefs.getBoolean("running", false)
+        val isRunning = prefs.getBoolean("running", true)
 
         if (!isRunning) {
             wasRunning = false
@@ -103,7 +103,7 @@ class ChessAccessibilityService : AccessibilityService() {
 
     private fun evaluateCurrentScreen(force: Boolean) {
         val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("running", false)) return
+        if (!prefs.getBoolean("running", true)) return
 
         val root = rootInActiveWindow
         if (root == null) {
