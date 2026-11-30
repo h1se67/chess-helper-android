@@ -118,6 +118,8 @@ class FloatingMenuView(
                 setMargins(0, btnTopMargin, 0, 0)
             }
             setOnClickListener {
+                OverlayHelperService.instance?.getOverlayView()?.clearArrow()
+                OverlayHelperService.instance?.onForceRescan?.invoke()
                 onRescanClick(true)
             }
         }
