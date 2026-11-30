@@ -23,4 +23,3 @@
           mkdir -p "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a"
           cp stockfish "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
           chmod 755 "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
-          ls -lh "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
