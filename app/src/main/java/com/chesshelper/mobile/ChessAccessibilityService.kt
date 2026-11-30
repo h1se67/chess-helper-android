@@ -35,15 +35,22 @@ class ChessAccessibilityService : AccessibilityService() {
     private var wasRunning = false
     private var moveJob: Job? = null
     private var activeRequestKey = ""
+    private var activeRequestStartedAt = 0L
     private var lastServiceLaunchMs = 0L
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
             if (prefs.getBoolean("running", true)) {
-                bindOverlayRescan()
-                evaluateCurrentScreen(force = false)
-                mainHandler.postDelayed(this, 700L)
+                try {
+                    bindOverlayRescan()
+                    clearStaleRequestIfNeeded()
+                    evaluateCurrentScreen(force = false)
+                } catch (e: Exception) {
+                    Log.e("ChessHelper", "pollRunnable error", e)
+                } finally {
+                    mainHandler.postDelayed(this, 650L)
+                }
             }
         }
     }
@@ -54,6 +61,17 @@ class ChessAccessibilityService : AccessibilityService() {
         val overlay = OverlayHelperService.instance ?: return
         if (overlay.onForceRescan == null) {
             overlay.onForceRescan = { forceRescanCurrentPosition() }
+        }
+    }
+
+    private fun clearStaleRequestIfNeeded() {
+        if (activeRequestKey.isNotEmpty() && System.currentTimeMillis() - activeRequestStartedAt > 5000L) {
+            Log.w("ChessHelper", "Clearing stale activeRequestKey: $activeRequestKey")
+            activeRequestKey = ""
+            activeRequestStartedAt = 0L
+            moveJob?.cancel()
+            moveJob = null
+            lastTurnKey = ""
         }
     }
 
@@ -86,11 +104,12 @@ class ChessAccessibilityService : AccessibilityService() {
             lastTurnKey = ""
             movedTurnKey = ""
             activeRequestKey = ""
+            activeRequestStartedAt = 0L
             moveJob?.cancel()
             moveJob = null
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             mainHandler.removeCallbacks(pollRunnable)
-            mainHandler.postDelayed(pollRunnable, 700L)
+            mainHandler.postDelayed(pollRunnable, 650L)
             evaluateCurrentScreen(force = true)
         }
     }
@@ -112,6 +131,7 @@ class ChessAccessibilityService : AccessibilityService() {
             lastTurnKey = ""
             movedTurnKey = ""
             activeRequestKey = ""
+            activeRequestStartedAt = 0L
             moveJob?.cancel()
             moveJob = null
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
@@ -120,12 +140,13 @@ class ChessAccessibilityService : AccessibilityService() {
 
         ensureOverlayServiceStarted()
         bindOverlayRescan()
+        clearStaleRequestIfNeeded()
 
         val justStarted = !wasRunning
         wasRunning = true
 
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.postDelayed(pollRunnable, 700L)
+        mainHandler.postDelayed(pollRunnable, 650L)
 
         evaluateCurrentScreen(force = justStarted)
     }
@@ -222,6 +243,7 @@ class ChessAccessibilityService : AccessibilityService() {
 
         lastTurnKey = turnKey
         activeRequestKey = turnKey
+        activeRequestStartedAt = System.currentTimeMillis()
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
 
         val fenBoard = buildString {
@@ -261,11 +283,13 @@ class ChessAccessibilityService : AccessibilityService() {
             withContext(Dispatchers.Main) {
                 if (activeRequestKey == turnKey) {
                     activeRequestKey = ""
+                    activeRequestStartedAt = 0L
                 }
                 if (lastTurnKey != turnKey) return@withContext
 
-                if (result == null) {
+                if (result == null || result.bestMove.length < 4) {
                     lastTurnKey = ""
+                    OverlayHelperService.instance?.getOverlayView()?.clearArrow()
                     return@withContext
                 }
 
@@ -340,6 +364,7 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         activeRequestKey = ""
+        activeRequestStartedAt = 0L
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
@@ -349,6 +374,7 @@ class ChessAccessibilityService : AccessibilityService() {
         super.onDestroy()
         OverlayHelperService.instance?.onForceRescan = null
         activeRequestKey = ""
+        activeRequestStartedAt = 0L
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
         scope.cancel()
