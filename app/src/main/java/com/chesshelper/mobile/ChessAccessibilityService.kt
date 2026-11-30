@@ -61,6 +61,7 @@ class ChessAccessibilityService : AccessibilityService() {
             activeRequestKey = ""
             moveJob?.cancel()
             moveJob = null
+            OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             mainHandler.removeCallbacks(pollRunnable)
             mainHandler.postDelayed(pollRunnable, 700L)
             evaluateCurrentScreen(force = true)
@@ -198,6 +199,7 @@ class ChessAccessibilityService : AccessibilityService() {
         Log.d("ChessHelper", "New position detected! pieces=${pieces.size} flipped=$isFlipped force=$force")
         lastTurnKey = turnKey
         activeRequestKey = turnKey
+        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
 
         val fenBoard = buildString {
             for (r in 7 downTo 0) {
@@ -259,6 +261,8 @@ class ChessAccessibilityService : AccessibilityService() {
                         movedTurnKey = turnKey
                         Log.d("ChessHelper", "Performing swipe: ${result.bestMove}")
                         performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
+                        delay(180L)
+                        overlay?.clearArrow()
                     }
                 }
             }
