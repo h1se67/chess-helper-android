@@ -11,7 +11,14 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -30,6 +37,7 @@ class ChessAccessibilityService : AccessibilityService() {
         override fun run() {
             val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
             if (prefs.getBoolean("running", false)) {
+                bindOverlayRescan()
                 evaluateCurrentScreen(force = false)
                 mainHandler.postDelayed(this, 700L)
             }
@@ -38,9 +46,31 @@ class ChessAccessibilityService : AccessibilityService() {
 
     data class PieceItem(val color: Char, val type: Char, val rect: Rect)
 
+    private fun bindOverlayRescan() {
+        val overlay = OverlayHelperService.instance ?: return
+        if (overlay.onForceRescan == null) {
+            overlay.onForceRescan = { forceRescanCurrentPosition() }
+        }
+    }
+
+    fun forceRescanCurrentPosition() {
+        mainHandler.post {
+            Log.d("ChessHelper", "Force rescan triggered")
+            lastTurnKey = ""
+            movedTurnKey = ""
+            activeRequestKey = ""
+            moveJob?.cancel()
+            moveJob = null
+            mainHandler.removeCallbacks(pollRunnable)
+            mainHandler.postDelayed(pollRunnable, 700L)
+            evaluateCurrentScreen(force = true)
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.d("ChessHelper", "Service connected")
+        bindOverlayRescan()
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.postDelayed(pollRunnable, 400L)
     }
@@ -59,6 +89,8 @@ class ChessAccessibilityService : AccessibilityService() {
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             return
         }
+
+        bindOverlayRescan()
 
         val justStarted = !wasRunning
         wasRunning = true
@@ -82,7 +114,9 @@ class ChessAccessibilityService : AccessibilityService() {
         val pkg = root.packageName?.toString().orEmpty()
         if (!pkg.contains("chess", ignoreCase = true) &&
             !pkg.contains("chrome", ignoreCase = true) &&
-            !pkg.contains("kiwi", ignoreCase = true)
+            !pkg.contains("kiwi", ignoreCase = true) &&
+            !pkg.contains("firefox", ignoreCase = true) &&
+            !pkg.contains("brave", ignoreCase = true)
         ) {
             return
         }
@@ -90,12 +124,12 @@ class ChessAccessibilityService : AccessibilityService() {
         val rawPieces = mutableListOf<PieceItem>()
         collectPieces(root, rawPieces)
         if (rawPieces.size < 2) {
-            Log.d("ChessHelper", "Too few pieces found: ${rawPieces.size}")
+            Log.d("ChessHelper", "Too few pieces found: ${rawPieces.size} in pkg=$pkg")
             return
         }
 
         val widths = rawPieces.map { it.rect.width().toFloat() }
-            .filter { it in 28f..280f }
+            .filter { it in 28f..320f }
             .sorted()
         if (widths.isEmpty()) return
 
@@ -161,7 +195,7 @@ class ChessAccessibilityService : AccessibilityService() {
         if (!force && turnKey == activeRequestKey && moveJob?.isActive == true) return
         if (!force && turnKey == lastTurnKey && moveJob?.isActive != true) return
 
-        Log.d("ChessHelper", "New position detected! pieces=${pieces.size} flipped=$isFlipped")
+        Log.d("ChessHelper", "New position detected! pieces=${pieces.size} flipped=$isFlipped force=$force")
         lastTurnKey = turnKey
         activeRequestKey = turnKey
 
@@ -238,7 +272,7 @@ class ChessAccessibilityService : AccessibilityService() {
         if (parsed != null) {
             val r = Rect()
             node.getBoundsInScreen(r)
-            if (r.width() in 28..280 && abs(r.width() - r.height()) < r.width() * 0.35) {
+            if (r.width() in 28..320 && abs(r.width() - r.height()) < r.width() * 0.35) {
                 out.add(PieceItem(parsed.first, parsed.second, r))
             }
         }
@@ -266,7 +300,7 @@ class ChessAccessibilityService : AccessibilityService() {
     }
 
     private fun performSwipeMove(uci: String, boardRect: RectF, sqSize: Float, isFlipped: Boolean) {
-        if (uci.length < 4) return
+        if (uci.length < 4 || sqSize <= 0f) return
         val from = ArrowOverlayView.squareCenter(uci.substring(0, 2), boardRect, sqSize, isFlipped)
         val to = ArrowOverlayView.squareCenter(uci.substring(2, 4), boardRect, sqSize, isFlipped)
 
@@ -281,6 +315,7 @@ class ChessAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        Log.d("ChessHelper", "Service interrupted")
         activeRequestKey = ""
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
@@ -289,6 +324,8 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        Log.d("ChessHelper", "Service destroyed")
+        OverlayHelperService.instance?.onForceRescan = null
         activeRequestKey = ""
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
