@@ -19,6 +19,10 @@ class OverlayHelperService : Service() {
 
     private var windowManager: WindowManager? = null
     private var overlayView: ArrowOverlayView? = null
+    private var floatingMenuView: FloatingMenuView? = null
+
+    @Volatile
+    var onForceRescan: (() -> Unit)? = null
 
     companion object {
         @Volatile
@@ -30,6 +34,10 @@ class OverlayHelperService : Service() {
     }
 
     fun getOverlayView(): ArrowOverlayView? = overlayView
+
+    fun triggerRescan() {
+        onForceRescan?.invoke()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,8 +54,8 @@ class OverlayHelperService : Service() {
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
 
-        val view = ArrowOverlayView(this)
-        val params = WindowManager.LayoutParams(
+        val arrowView = ArrowOverlayView(this)
+        val arrowParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -64,11 +72,40 @@ class OverlayHelperService : Service() {
             }
         }
 
+        val menuParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (16 * resources.displayMetrics.density).toInt()
+            y = (140 * resources.displayMetrics.density).toInt()
+        }
+
+        val menuView = FloatingMenuView(this, wm, menuParams) { force ->
+            if (force) {
+                onForceRescan?.invoke()
+            }
+        }
+
         try {
-            wm.addView(view, params)
-            overlayView = view
+            wm.addView(arrowView, arrowParams)
+            overlayView = arrowView
         } catch (_: Exception) {
             overlayView = null
+        }
+
+        try {
+            wm.addView(menuView, menuParams)
+            floatingMenuView = menuView
+        } catch (_: Exception) {
+            floatingMenuView = null
+        }
+
+        if (overlayView == null && floatingMenuView == null) {
             stopSelf()
         }
     }
@@ -81,7 +118,7 @@ class OverlayHelperService : Service() {
                 "Chess Helper Overlay",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Активный слой подсказок поверх шахматной доски"
+                description = "Активный слой подсказок и плавающее меню"
             }
             manager.createNotificationChannel(channel)
         }
@@ -98,7 +135,7 @@ class OverlayHelperService : Service() {
 
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Chess Helper активен")
-            .setContentText("Оверлей подсказок готов к работе")
+            .setContentText("Плавающее меню и оверлей готовы")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -108,13 +145,21 @@ class OverlayHelperService : Service() {
     }
 
     override fun onDestroy() {
+        onForceRescan = null
         overlayView?.clearArrow()
+        floatingMenuView?.let { view ->
+            try {
+                windowManager?.removeView(view)
+            } catch (_: Exception) {
+            }
+        }
         overlayView?.let { view ->
             try {
                 windowManager?.removeView(view)
             } catch (_: Exception) {
             }
         }
+        floatingMenuView = null
         overlayView = null
         windowManager = null
         if (instance === this) {
