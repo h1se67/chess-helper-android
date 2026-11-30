@@ -175,165 +175,174 @@ class ChessAccessibilityService : AccessibilityService() {
         ensureOverlayServiceStarted()
 
         val root = rootInActiveWindow ?: return
-        val pkg = root.packageName?.toString().orEmpty()
-        if (pkg.isNotEmpty() &&
-            !pkg.contains("chess", ignoreCase = true) &&
-            !pkg.contains("chrome", ignoreCase = true) &&
-            !pkg.contains("kiwi", ignoreCase = true) &&
-            !pkg.contains("firefox", ignoreCase = true) &&
-            !pkg.contains("brave", ignoreCase = true) &&
-            !pkg.contains("webview", ignoreCase = true)
-        ) {
-            return
-        }
+        try {
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg.isNotEmpty() &&
+                !pkg.contains("chess", ignoreCase = true) &&
+                !pkg.contains("chrome", ignoreCase = true) &&
+                !pkg.contains("kiwi", ignoreCase = true) &&
+                !pkg.contains("firefox", ignoreCase = true) &&
+                !pkg.contains("brave", ignoreCase = true) &&
+                !pkg.contains("webview", ignoreCase = true)
+            ) {
+                return
+            }
 
-        val rawPieces = mutableListOf<PieceItem>()
-        collectPieces(root, rawPieces)
-        if (rawPieces.size < 2) return
+            val rawPieces = mutableListOf<PieceItem>()
+            collectPieces(root, rawPieces)
+            if (rawPieces.size < 2) return
 
-        val widths = rawPieces.map { it.rect.width().toFloat() }
-            .filter { it in 28f..320f }
-            .sorted()
-        if (widths.isEmpty()) return
+            val widths = rawPieces.map { it.rect.width().toFloat() }
+                .filter { it in 28f..320f }
+                .sorted()
+            if (widths.isEmpty()) return
 
-        val medianSq = widths[widths.size / 2]
-        val screenWidth = resources.displayMetrics.widthPixels.toFloat()
+            val medianSq = widths[widths.size / 2]
+            val screenWidth = resources.displayMetrics.widthPixels.toFloat()
 
-        val fullWidth = screenWidth > 0f && medianSq * 8f >= screenWidth * 0.72f
-        val boardLeft = 0f
-        val boardSize = if (fullWidth) screenWidth else medianSq * 8f
-        val sqSize = boardSize / 8f
+            val fullWidth = screenWidth > 0f && medianSq * 8f >= screenWidth * 0.72f
+            val boardLeft = 0f
+            val boardSize = if (fullWidth) screenWidth else medianSq * 8f
+            val sqSize = boardSize / 8f
+            if (sqSize <= 4f) return
 
-        val tops = rawPieces.map { it.rect.top.toFloat() }.sorted()
-        val medianTop = tops[tops.size / 2]
-        val pieces = rawPieces.filter { abs(it.rect.centerY() - medianTop) <= boardSize * 0.85f }
-        if (pieces.size < 2) return
+            val tops = rawPieces.map { it.rect.top.toFloat() }.sorted()
+            val medianTop = tops[tops.size / 2]
+            val pieces = rawPieces.filter { abs(it.rect.centerY() - medianTop) <= boardSize * 0.85f }
+            if (pieces.size < 2) return
 
-        val estimatedTops = pieces.map { p ->
-            val approxRow = ((p.rect.centerY() - (medianTop - boardSize * 0.45f)) / sqSize)
-                .toInt()
-                .coerceIn(0, 7)
-            p.rect.centerY() - (approxRow + 0.5f) * sqSize
-        }.sorted()
-        val boardTop = estimatedTops[estimatedTops.size / 2]
-        val boardRect = RectF(boardLeft, boardTop, boardLeft + boardSize, boardTop + boardSize)
+            val estimatedTops = pieces.map { p ->
+                val approxRow = ((p.rect.centerY() - (medianTop - boardSize * 0.45f)) / sqSize)
+                    .toInt()
+                    .coerceIn(0, 7)
+                p.rect.centerY() - (approxRow + 0.5f) * sqSize
+            }.sorted()
+            val boardTop = estimatedTops[estimatedTops.size / 2]
+            val boardRect = RectF(boardLeft, boardTop, boardLeft + boardSize, boardTop + boardSize)
 
-        var whiteY = 0f
-        var whiteCnt = 0
-        var blackY = 0f
-        var blackCnt = 0
-        for (p in pieces) {
-            if (p.color == 'w') {
-                whiteY += p.rect.centerY()
-                whiteCnt++
+            var whiteY = 0f
+            var whiteCnt = 0
+            var blackY = 0f
+            var blackCnt = 0
+            for (p in pieces) {
+                if (p.color == 'w') {
+                    whiteY += p.rect.centerY()
+                    whiteCnt++
+                } else {
+                    blackY += p.rect.centerY()
+                    blackCnt++
+                }
+            }
+            val isFlipped = if (whiteCnt >= 1 && blackCnt >= 1) {
+                (whiteY / whiteCnt) < (blackY / blackCnt)
             } else {
-                blackY += p.rect.centerY()
-                blackCnt++
+                false
             }
-        }
-        val isFlipped = if (whiteCnt >= 1 && blackCnt >= 1) {
-            (whiteY / whiteCnt) < (blackY / blackCnt)
-        } else {
-            false
-        }
-        val bottomColor = if (isFlipped) 'b' else 'w'
+            val bottomColor = if (isFlipped) 'b' else 'w'
 
-        val grid = Array(8) { CharArray(8) { '.' } }
-        val posKeys = mutableListOf<String>()
+            val grid = Array(8) { CharArray(8) { '.' } }
+            val posKeys = mutableListOf<String>()
 
-        for (p in pieces) {
-            val col = round(((p.rect.centerX() - boardRect.left) / sqSize) - 0.5f).toInt().coerceIn(0, 7)
-            val row = round(((p.rect.centerY() - boardRect.top) / sqSize) - 0.5f).toInt().coerceIn(0, 7)
-            val fileIdx = if (!isFlipped) col else (7 - col)
-            val rankIdx = if (!isFlipped) (7 - row) else row
-            val ch = if (p.color == 'w') p.type.uppercaseChar() else p.type.lowercaseChar()
-            grid[rankIdx][fileIdx] = ch
-            posKeys.add("${p.color}${p.type}${'a' + fileIdx}${rankIdx + 1}")
-        }
+            for (p in pieces) {
+                val col = round(((p.rect.centerX() - boardRect.left) / sqSize) - 0.5f).toInt().coerceIn(0, 7)
+                val row = round(((p.rect.centerY() - boardRect.top) / sqSize) - 0.5f).toInt().coerceIn(0, 7)
+                val fileIdx = if (!isFlipped) col else (7 - col)
+                val rankIdx = if (!isFlipped) (7 - row) else row
+                val ch = if (p.color == 'w') p.type.uppercaseChar() else p.type.lowercaseChar()
+                grid[rankIdx][fileIdx] = ch
+                posKeys.add("${p.color}${p.type}${'a' + fileIdx}${rankIdx + 1}")
+            }
 
-        posKeys.sort()
-        val posKey = posKeys.joinToString(",")
-        val turnKey = "$posKey|$bottomColor"
+            posKeys.sort()
+            val posKey = posKeys.joinToString(",")
+            val turnKey = "$posKey|$bottomColor"
 
-        if (!force && turnKey == activeRequestKey && moveJob?.isActive == true) return
-        if (!force && turnKey == lastTurnKey && moveJob?.isActive != true) return
+            if (!force && turnKey == activeRequestKey && moveJob?.isActive == true) return
+            if (!force && turnKey == lastTurnKey && moveJob?.isActive != true) return
 
-        lastTurnKey = turnKey
-        activeRequestKey = turnKey
-        activeRequestStartedAt = System.currentTimeMillis()
-        lastProgressAt = activeRequestStartedAt
-        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
+            lastTurnKey = turnKey
+            activeRequestKey = turnKey
+            activeRequestStartedAt = System.currentTimeMillis()
+            lastProgressAt = activeRequestStartedAt
+            OverlayHelperService.instance?.getOverlayView()?.clearArrow()
 
-        val fenBoard = buildString {
-            for (r in 7 downTo 0) {
-                var empty = 0
-                for (f in 0..7) {
-                    val c = grid[r][f]
-                    if (c == '.') empty++
-                    else {
-                        if (empty > 0) {
-                            append(empty)
-                            empty = 0
+            val fenBoard = buildString {
+                for (r in 7 downTo 0) {
+                    var empty = 0
+                    for (f in 0..7) {
+                        val c = grid[r][f]
+                        if (c == '.') empty++
+                        else {
+                            if (empty > 0) {
+                                append(empty)
+                                empty = 0
+                            }
+                            append(c)
                         }
-                        append(c)
                     }
+                    if (empty > 0) append(empty)
+                    if (r > 0) append('/')
                 }
-                if (empty > 0) append(empty)
-                if (r > 0) append('/')
             }
-        }
 
-        val fen = "$fenBoard $bottomColor - - 0 1"
-        val depth = prefs.getInt("depth", 12)
-        val delayMs = prefs.getInt("delay", 350).toLong()
-        val showArrow = prefs.getBoolean("showArrow", true)
-        val autoMove = prefs.getBoolean("autoMove", true)
+            val fen = "$fenBoard $bottomColor - - 0 1"
+            val depth = prefs.getInt("depth", 12)
+            val delayMs = prefs.getInt("delay", 350).toLong()
+            val showArrow = prefs.getBoolean("showArrow", true)
+            val autoMove = prefs.getBoolean("autoMove", true)
 
-        moveJob?.cancel()
-        moveJob = scope.launch(Dispatchers.IO) {
-            try {
-                val result = try {
-                    ChessEngineClient.analyzeFen(fen, depth, this@ChessAccessibilityService)
-                } catch (e: Exception) {
-                    Log.e("ChessHelper", "analyzeFen error", e)
-                    null
-                }
-
-                withContext(Dispatchers.Main) {
-                    if (lastTurnKey != turnKey) return@withContext
-
-                    if (result == null || result.bestMove.length < 4) {
-                        lastTurnKey = ""
-                        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
-                        return@withContext
+            moveJob?.cancel()
+            moveJob = scope.launch(Dispatchers.IO) {
+                try {
+                    val result = try {
+                        ChessEngineClient.analyzeFen(fen, depth, this@ChessAccessibilityService)
+                    } catch (e: Exception) {
+                        Log.e("ChessHelper", "analyzeFen error", e)
+                        null
                     }
 
-                    lastProgressAt = System.currentTimeMillis()
-                    val overlay = OverlayHelperService.instance?.getOverlayView()
-                    if (showArrow) {
-                        overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
-                    } else {
-                        overlay?.clearArrow()
-                    }
+                    withContext(Dispatchers.Main) {
+                        if (lastTurnKey != turnKey) return@withContext
 
-                    if (autoMove && movedTurnKey != turnKey) {
-                        delay(delayMs)
-                        if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
-                            movedTurnKey = turnKey
-                            performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
-                            lastProgressAt = System.currentTimeMillis()
-                            delay(200L)
+                        if (result == null || result.bestMove.length < 4) {
+                            lastTurnKey = ""
+                            OverlayHelperService.instance?.getOverlayView()?.clearArrow()
+                            return@withContext
+                        }
+
+                        lastProgressAt = System.currentTimeMillis()
+                        val overlay = OverlayHelperService.instance?.getOverlayView()
+                        if (showArrow) {
+                            overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
+                        } else {
                             overlay?.clearArrow()
                         }
+
+                        if (autoMove && movedTurnKey != turnKey) {
+                            delay(delayMs)
+                            if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
+                                movedTurnKey = turnKey
+                                performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
+                                lastProgressAt = System.currentTimeMillis()
+                                delay(200L)
+                                overlay?.clearArrow()
+                            }
+                        }
+                    }
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        if (activeRequestKey == turnKey) {
+                            activeRequestKey = ""
+                            activeRequestStartedAt = 0L
+                        }
                     }
                 }
-            } finally {
-                withContext(Dispatchers.Main) {
-                    if (activeRequestKey == turnKey) {
-                        activeRequestKey = ""
-                        activeRequestStartedAt = 0L
-                    }
-                }
+            }
+        } finally {
+            try {
+                @Suppress("DEPRECATION")
+                root.recycle()
+            } catch (_: Exception) {
             }
         }
     }
@@ -350,7 +359,16 @@ class ChessAccessibilityService : AccessibilityService() {
             }
         }
         for (i in 0 until node.childCount) {
-            collectPieces(node.getChild(i), out)
+            val child = node.getChild(i) ?: continue
+            try {
+                collectPieces(child, out)
+            } finally {
+                try {
+                    @Suppress("DEPRECATION")
+                    child.recycle()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 
@@ -384,7 +402,16 @@ class ChessAccessibilityService : AccessibilityService() {
 
         val stroke = GestureDescription.StrokeDescription(path, 0L, 140L)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
+        dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    Log.w("ChessHelper", "Swipe gesture cancelled for $uci")
+                    movedTurnKey = ""
+                }
+            },
+            null
+        )
     }
 
     override fun onInterrupt() {
