@@ -25,22 +25,21 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Set up Android NDK
-        id: setup_ndk
-        uses: android-actions/setup-ndk@v2
-        with:
-          ndk-version: "26.3.11579264"
-          add-to-path: true
-
       - name: Build Stockfish for arm64-v8a
         run: |
           set -e
+          NDK_VERSION="26.3.11579264"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;${NDK_VERSION}" >/dev/null
+
+          NDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/ndk/${NDK_VERSION}"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+
           rm -rf /tmp/sf-build
           git clone --depth 1 https://github.com/official-stockfish/Stockfish.git /tmp/sf-build/Stockfish
           cd /tmp/sf-build/Stockfish/src
-          NDK="${{ steps.setup_ndk.outputs.ndk-path }}"
-          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
-          export PATH="$TOOLCHAIN/bin:$PATH"
+
           TARGET_TRIPLE="aarch64-linux-android26"
           SYSROOT="$TOOLCHAIN/sysroot"
           export CC="$TOOLCHAIN/bin/${TARGET_TRIPLE}-clang"
@@ -48,12 +47,14 @@ jobs:
           export AR="$TOOLCHAIN/bin/llvm-ar"
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
           export STRIP="$TOOLCHAIN/bin/llvm-strip"
+
           make -j$(nproc) build \
             ARCH=armv8 \
             COMP=clang \
             CXX="$CXX" \
             CXXFLAGS="--target=${TARGET_TRIPLE} --sysroot=${SYSROOT} -stdlib=libc++ -O3" \
             LDFLAGS="--target=${TARGET_TRIPLE} --sysroot=${SYSROOT} -stdlib=libc++ -static-libstdc++"
+
           mkdir -p "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a"
           cp stockfish "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
           chmod 755 "${{ github.workspace }}/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
