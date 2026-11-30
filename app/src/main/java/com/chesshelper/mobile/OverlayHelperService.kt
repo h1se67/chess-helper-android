@@ -11,6 +11,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
@@ -47,11 +48,16 @@ class OverlayHelperService : Service() {
         startAsForeground()
 
         if (!Settings.canDrawOverlays(this)) {
+            Log.w("ChessHelper", "Overlay permission not granted")
             stopSelf()
             return
         }
 
-        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        if (wm == null) {
+            stopSelf()
+            return
+        }
         windowManager = wm
 
         val arrowView = ArrowOverlayView(this)
@@ -72,36 +78,37 @@ class OverlayHelperService : Service() {
             }
         }
 
-        val menuParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (16 * resources.displayMetrics.density).toInt()
-            y = (140 * resources.displayMetrics.density).toInt()
-        }
-
-        val menuView = FloatingMenuView(this, wm, menuParams) { force ->
-            if (force) {
-                onForceRescan?.invoke()
-            }
-        }
-
         try {
             wm.addView(arrowView, arrowParams)
             overlayView = arrowView
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("ChessHelper", "Failed to add ArrowOverlayView", e)
             overlayView = null
         }
 
         try {
+            val menuParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (16 * resources.displayMetrics.density).toInt()
+                y = (140 * resources.displayMetrics.density).toInt()
+            }
+
+            val menuView = FloatingMenuView(this, wm, menuParams) { force ->
+                if (force) {
+                    onForceRescan?.invoke()
+                }
+            }
             wm.addView(menuView, menuParams)
             floatingMenuView = menuView
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.e("ChessHelper", "Failed to add FloatingMenuView", e)
             floatingMenuView = null
         }
 
@@ -111,42 +118,49 @@ class OverlayHelperService : Service() {
     }
 
     private fun startAsForeground() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Chess Helper Overlay",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Активный слой подсказок и плавающее меню"
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Chess Helper Overlay",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Активный слой подсказок и плавающее меню"
+                }
+                manager.createNotificationChannel(channel)
             }
-            manager.createNotificationChannel(channel)
+
+            val openIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                0,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Chess Helper активен")
+                .setContentText("Плавающее меню и оверлей готовы")
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
+                .setContentIntent(pendingIntent)
+                .setOngoing(true)
+                .build()
+
+            startForeground(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.e("ChessHelper", "Failed to start foreground notification", e)
         }
-
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Chess Helper активен")
-            .setContentText("Плавающее меню и оверлей готовы")
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
-            .setContentIntent(pendingIntent)
-            .setOngoing(true)
-            .build()
-
-        startForeground(NOTIFICATION_ID, notification)
     }
 
     override fun onDestroy() {
         onForceRescan = null
-        overlayView?.clearArrow()
+        try {
+            overlayView?.clearArrow()
+        } catch (_: Exception) {
+        }
         floatingMenuView?.let { view ->
             try {
                 windowManager?.removeView(view)
