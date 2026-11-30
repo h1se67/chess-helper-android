@@ -57,7 +57,7 @@ object ChessEngineClient {
     private suspend fun waitForToken(inp: BufferedReader, token: String, timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(50L)
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(60L)
             val line = readLineWithTimeout(inp, remaining) ?: return false
             if (line.trim() == token) {
                 return true
@@ -76,7 +76,7 @@ object ChessEngineClient {
                     existingOut.write("isready\n")
                     existingOut.flush()
                 }
-                if (waitForToken(existingIn, "readyok", 800L)) {
+                if (waitForToken(existingIn, "readyok", 1000L)) {
                     return true
                 }
             } catch (_: Exception) {
@@ -96,10 +96,10 @@ object ChessEngineClient {
             withContext(Dispatchers.IO) {
                 out.write("uci\n")
                 out.write("setoption name Threads value 2\n")
-                out.write("setoption name Hash value 16\n")
+                out.write("setoption name Hash value 32\n")
                 out.flush()
             }
-            if (!waitForToken(inp, "uciok", 1500L)) {
+            if (!waitForToken(inp, "uciok", 1800L)) {
                 proc.destroyForcibly()
                 return false
             }
@@ -109,7 +109,7 @@ object ChessEngineClient {
                 out.write("isready\n")
                 out.flush()
             }
-            if (!waitForToken(inp, "readyok", 1500L)) {
+            if (!waitForToken(inp, "readyok", 1800L)) {
                 proc.destroyForcibly()
                 return false
             }
@@ -159,8 +159,8 @@ object ChessEngineClient {
         fen: String,
         depth: Int
     ): AnalysisResult? = engineMutex.withLock {
-        val targetDepth = depth.coerceIn(5, 10)
-        val moveTimeMs = 550L
+        val targetDepth = depth.coerceIn(8, 12)
+        val moveTimeMs = 950L
         val isBlackTurn = fen.split(" ").getOrNull(1) == "b"
 
         if (!ensureLocalEngine(context)) return@withLock null
@@ -172,17 +172,17 @@ object ChessEngineClient {
         var lastMateMoves: Int? = null
         var bestMove = ""
 
-        val completed = withTimeoutOrNull(1700L) {
+        val completed = withTimeoutOrNull(2400L) {
             try {
                 withContext(Dispatchers.IO) {
                     out.write("position fen $fen\n")
-                    out.write("go movetime $moveTimeMs depth $targetDepth\n")
+                    out.write("go movetime $moveTimeMs depth$targetDepth\n")
                     out.flush()
                 }
 
-                val deadline = System.currentTimeMillis() + 1500L
+                val deadline = System.currentTimeMillis() + 2100L
                 while (System.currentTimeMillis() < deadline) {
-                    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(50L)
+                    val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(60L)
                     val line = readLineWithTimeout(inp, remaining) ?: break
                     val trimmed = line.trim()
 
@@ -217,7 +217,7 @@ object ChessEngineClient {
         }
 
         if (completed != true || bestMove.length < 4 || bestMove == "(none)") {
-            Log.w("ChessHelper", "Local Stockfish timeout/invalid move ($bestMove), resetting process")
+            Log.w("ChessHelper", "Local Stockfish slow/invalid ($bestMove), resetting process")
             destroyLocalEngine()
             return@withLock null
         }
@@ -245,8 +245,8 @@ object ChessEngineClient {
             val url = URL("https://lichess.org/api/cloud-eval?fen=$encodedFen&multiPv=1")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 1800
-                readTimeout = 1800
+                connectTimeout = 2000
+                readTimeout = 2000
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "ChessHelperAndroid/1.0")
             }
@@ -292,12 +292,12 @@ object ChessEngineClient {
 
     private fun fetchStockfishOnline(encodedFen: String, depth: Int): AnalysisResult? {
         return try {
-            val d = depth.coerceIn(6, 10)
+            val d = depth.coerceIn(8, 12)
             val url = URL("https://stockfish.online/api/s/v2.php?fen=$encodedFen&depth=$d")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 2200
-                readTimeout = 2200
+                connectTimeout = 2500
+                readTimeout = 2500
                 setRequestProperty("User-Agent", "ChessHelperAndroid/1.0")
             }
 
@@ -344,18 +344,16 @@ object ChessEngineClient {
 
         val encodedFen = URLEncoder.encode(fen, "UTF-8")
 
-        // Резерв 1: Lichess Cloud Eval
         val lichessResult = fetchLichessCloud(encodedFen)
         if (lichessResult != null) {
             return@withContext lichessResult
         }
 
-        // Резерв 2: Stockfish Online API (только если нужен быстрый фолбэк)
         return@withContext coroutineScope {
             val onlineDeferred = async(Dispatchers.IO) {
                 fetchStockfishOnline(encodedFen, depth)
             }
-            withTimeoutOrNull(2400L) {
+            withTimeoutOrNull(2700L) {
                 onlineDeferred.await()
             } ?: run {
                 onlineDeferred.cancel()
