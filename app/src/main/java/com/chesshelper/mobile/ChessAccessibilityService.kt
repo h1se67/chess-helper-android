@@ -43,7 +43,7 @@ class ChessAccessibilityService : AccessibilityService() {
             if (prefs.getBoolean("running", true)) {
                 bindOverlayRescan()
                 evaluateCurrentScreen(force = false)
-                mainHandler.postDelayed(this, 600L)
+                mainHandler.postDelayed(this, 700L)
             }
         }
     }
@@ -57,7 +57,7 @@ class ChessAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun ensureOverlayServiceStarted(pkg: String) {
+    private fun ensureOverlayServiceStarted() {
         if (!Settings.canDrawOverlays(this)) return
         if (OverlayHelperService.instance != null) return
 
@@ -69,7 +69,6 @@ class ChessAccessibilityService : AccessibilityService() {
         if (now - lastServiceLaunchMs < 3000L) return
         lastServiceLaunchMs = now
 
-        Log.d("ChessHelper", "Auto-starting OverlayHelperService for pkg=$pkg")
         try {
             val intent = Intent(this, OverlayHelperService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -78,13 +77,12 @@ class ChessAccessibilityService : AccessibilityService() {
                 startService(intent)
             }
         } catch (e: Exception) {
-            Log.e("ChessHelper", "Failed to auto-start OverlayHelperService", e)
+            Log.e("ChessHelper", "Failed to start OverlayHelperService", e)
         }
     }
 
     fun forceRescanCurrentPosition() {
         mainHandler.post {
-            Log.d("ChessHelper", "Force rescan triggered")
             lastTurnKey = ""
             movedTurnKey = ""
             activeRequestKey = ""
@@ -92,7 +90,7 @@ class ChessAccessibilityService : AccessibilityService() {
             moveJob = null
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             mainHandler.removeCallbacks(pollRunnable)
-            mainHandler.postDelayed(pollRunnable, 600L)
+            mainHandler.postDelayed(pollRunnable, 700L)
             evaluateCurrentScreen(force = true)
         }
     }
@@ -120,39 +118,36 @@ class ChessAccessibilityService : AccessibilityService() {
             return
         }
 
-        val eventPkg = event?.packageName?.toString().orEmpty()
-        if (isChessPackage(eventPkg)) {
-            ensureOverlayServiceStarted(eventPkg)
-        }
-
+        ensureOverlayServiceStarted()
         bindOverlayRescan()
 
         val justStarted = !wasRunning
         wasRunning = true
 
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.postDelayed(pollRunnable, 600L)
+        mainHandler.postDelayed(pollRunnable, 700L)
 
         evaluateCurrentScreen(force = justStarted)
-    }
-
-    private fun isChessPackage(pkg: String): Boolean {
-        return pkg.contains("chess", ignoreCase = true) ||
-            pkg.contains("chrome", ignoreCase = true) ||
-            pkg.contains("kiwi", ignoreCase = true) ||
-            pkg.contains("firefox", ignoreCase = true) ||
-            pkg.contains("brave", ignoreCase = true)
     }
 
     private fun evaluateCurrentScreen(force: Boolean) {
         val prefs = getSharedPreferences("chess_helper", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("running", true)) return
 
+        ensureOverlayServiceStarted()
+
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString().orEmpty()
-        if (!isChessPackage(pkg)) return
-
-        ensureOverlayServiceStarted(pkg)
+        if (pkg.isNotEmpty() &&
+            !pkg.contains("chess", ignoreCase = true) &&
+            !pkg.contains("chrome", ignoreCase = true) &&
+            !pkg.contains("kiwi", ignoreCase = true) &&
+            !pkg.contains("firefox", ignoreCase = true) &&
+            !pkg.contains("brave", ignoreCase = true) &&
+            !pkg.contains("webview", ignoreCase = true)
+        ) {
+            return
+        }
 
         val rawPieces = mutableListOf<PieceItem>()
         collectPieces(root, rawPieces)
@@ -207,8 +202,6 @@ class ChessAccessibilityService : AccessibilityService() {
 
         val grid = Array(8) { CharArray(8) { '.' } }
         val posKeys = mutableListOf<String>()
-        var whiteKings = 0
-        var blackKings = 0
 
         for (p in pieces) {
             val col = round(((p.rect.centerX() - boardRect.left) / sqSize) - 0.5f).toInt().coerceIn(0, 7)
@@ -216,16 +209,8 @@ class ChessAccessibilityService : AccessibilityService() {
             val fileIdx = if (!isFlipped) col else (7 - col)
             val rankIdx = if (!isFlipped) (7 - row) else row
             val ch = if (p.color == 'w') p.type.uppercaseChar() else p.type.lowercaseChar()
-            if (ch == 'K') whiteKings++
-            if (ch == 'k') blackKings++
             grid[rankIdx][fileIdx] = ch
             posKeys.add("${p.color}${p.type}${'a' + fileIdx}${rankIdx + 1}")
-        }
-
-        // Если доска в середине анимации хода и короли не считались ровно по 1 — ждём следующий тик
-        if (whiteKings != 1 || blackKings != 1) {
-            Log.d("ChessHelper", "Skip invalid board state: wK=$whiteKings bK=$blackKings pieces=${pieces.size}")
-            return
         }
 
         posKeys.sort()
@@ -235,7 +220,6 @@ class ChessAccessibilityService : AccessibilityService() {
         if (!force && turnKey == activeRequestKey && moveJob?.isActive == true) return
         if (!force && turnKey == lastTurnKey && moveJob?.isActive != true) return
 
-        Log.d("ChessHelper", "New valid position! pieces=${pieces.size} flipped=$isFlipped")
         lastTurnKey = turnKey
         activeRequestKey = turnKey
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
@@ -260,8 +244,6 @@ class ChessAccessibilityService : AccessibilityService() {
         }
 
         val fen = "$fenBoard $bottomColor - - 0 1"
-        Log.d("ChessHelper", "Analyzing FEN: $fen")
-
         val depth = prefs.getInt("depth", 12)
         val delayMs = prefs.getInt("delay", 350).toLong()
         val showArrow = prefs.getBoolean("showArrow", true)
@@ -283,15 +265,11 @@ class ChessAccessibilityService : AccessibilityService() {
                 if (lastTurnKey != turnKey) return@withContext
 
                 if (result == null) {
-                    // Не блокируем эту позицию, если движок/сеть сорвались — повторим на следующем тике
-                    Log.w("ChessHelper", "Result is null, will retry on next poll")
                     lastTurnKey = ""
                     return@withContext
                 }
 
                 val overlay = OverlayHelperService.instance?.getOverlayView()
-                Log.d("ChessHelper", "Result=${result.bestMove} (${result.evalText}) overlay=${overlay != null}")
-
                 if (showArrow) {
                     overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
                 } else {
@@ -302,7 +280,6 @@ class ChessAccessibilityService : AccessibilityService() {
                     delay(delayMs)
                     if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
                         movedTurnKey = turnKey
-                        Log.d("ChessHelper", "Performing swipe: ${result.bestMove}")
                         performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
                         delay(200L)
                         overlay?.clearArrow()
@@ -362,7 +339,6 @@ class ChessAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        Log.d("ChessHelper", "Service interrupted")
         activeRequestKey = ""
         moveJob?.cancel()
         mainHandler.removeCallbacks(pollRunnable)
@@ -371,7 +347,6 @@ class ChessAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        Log.d("ChessHelper", "Service destroyed")
         OverlayHelperService.instance?.onForceRescan = null
         activeRequestKey = ""
         moveJob?.cancel()
