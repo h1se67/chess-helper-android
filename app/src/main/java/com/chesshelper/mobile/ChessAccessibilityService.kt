@@ -36,6 +36,7 @@ class ChessAccessibilityService : AccessibilityService() {
     private var moveJob: Job? = null
     private var activeRequestKey = ""
     private var activeRequestStartedAt = 0L
+    private var lastProgressAt = 0L
     private var lastServiceLaunchMs = 0L
 
     private val pollRunnable = object : Runnable {
@@ -45,11 +46,12 @@ class ChessAccessibilityService : AccessibilityService() {
                 try {
                     bindOverlayRescan()
                     clearStaleRequestIfNeeded()
+                    watchdogIfStuck()
                     evaluateCurrentScreen(force = false)
                 } catch (e: Exception) {
                     Log.e("ChessHelper", "pollRunnable error", e)
                 } finally {
-                    mainHandler.postDelayed(this, 650L)
+                    mainHandler.postDelayed(this, 600L)
                 }
             }
         }
@@ -65,8 +67,21 @@ class ChessAccessibilityService : AccessibilityService() {
     }
 
     private fun clearStaleRequestIfNeeded() {
-        if (activeRequestKey.isNotEmpty() && System.currentTimeMillis() - activeRequestStartedAt > 5000L) {
+        if (activeRequestKey.isNotEmpty() && System.currentTimeMillis() - activeRequestStartedAt > 4500L) {
             Log.w("ChessHelper", "Clearing stale activeRequestKey: $activeRequestKey")
+            activeRequestKey = ""
+            activeRequestStartedAt = 0L
+            moveJob?.cancel()
+            moveJob = null
+            lastTurnKey = ""
+        }
+    }
+
+    private fun watchdogIfStuck() {
+        val now = System.currentTimeMillis()
+        if (lastProgressAt > 0L && now - lastProgressAt > 6500L) {
+            Log.w("ChessHelper", "Watchdog reset after idle/stuck period")
+            lastProgressAt = now
             activeRequestKey = ""
             activeRequestStartedAt = 0L
             moveJob?.cancel()
@@ -105,11 +120,12 @@ class ChessAccessibilityService : AccessibilityService() {
             movedTurnKey = ""
             activeRequestKey = ""
             activeRequestStartedAt = 0L
+            lastProgressAt = System.currentTimeMillis()
             moveJob?.cancel()
             moveJob = null
             OverlayHelperService.instance?.getOverlayView()?.clearArrow()
             mainHandler.removeCallbacks(pollRunnable)
-            mainHandler.postDelayed(pollRunnable, 650L)
+            mainHandler.postDelayed(pollRunnable, 600L)
             evaluateCurrentScreen(force = true)
         }
     }
@@ -117,6 +133,7 @@ class ChessAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         Log.d("ChessHelper", "Service connected")
+        lastProgressAt = System.currentTimeMillis()
         bindOverlayRescan()
         mainHandler.removeCallbacks(pollRunnable)
         mainHandler.postDelayed(pollRunnable, 400L)
@@ -146,7 +163,7 @@ class ChessAccessibilityService : AccessibilityService() {
         wasRunning = true
 
         mainHandler.removeCallbacks(pollRunnable)
-        mainHandler.postDelayed(pollRunnable, 650L)
+        mainHandler.postDelayed(pollRunnable, 600L)
 
         evaluateCurrentScreen(force = justStarted)
     }
@@ -244,6 +261,7 @@ class ChessAccessibilityService : AccessibilityService() {
         lastTurnKey = turnKey
         activeRequestKey = turnKey
         activeRequestStartedAt = System.currentTimeMillis()
+        lastProgressAt = activeRequestStartedAt
         OverlayHelperService.instance?.getOverlayView()?.clearArrow()
 
         val fenBoard = buildString {
@@ -273,40 +291,47 @@ class ChessAccessibilityService : AccessibilityService() {
 
         moveJob?.cancel()
         moveJob = scope.launch(Dispatchers.IO) {
-            val result = try {
-                ChessEngineClient.analyzeFen(fen, depth, this@ChessAccessibilityService)
-            } catch (e: Exception) {
-                Log.e("ChessHelper", "analyzeFen error", e)
-                null
-            }
-
-            withContext(Dispatchers.Main) {
-                if (activeRequestKey == turnKey) {
-                    activeRequestKey = ""
-                    activeRequestStartedAt = 0L
-                }
-                if (lastTurnKey != turnKey) return@withContext
-
-                if (result == null || result.bestMove.length < 4) {
-                    lastTurnKey = ""
-                    OverlayHelperService.instance?.getOverlayView()?.clearArrow()
-                    return@withContext
+            try {
+                val result = try {
+                    ChessEngineClient.analyzeFen(fen, depth, this@ChessAccessibilityService)
+                } catch (e: Exception) {
+                    Log.e("ChessHelper", "analyzeFen error", e)
+                    null
                 }
 
-                val overlay = OverlayHelperService.instance?.getOverlayView()
-                if (showArrow) {
-                    overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
-                } else {
-                    overlay?.clearArrow()
-                }
+                withContext(Dispatchers.Main) {
+                    if (lastTurnKey != turnKey) return@withContext
 
-                if (autoMove && movedTurnKey != turnKey) {
-                    delay(delayMs)
-                    if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
-                        movedTurnKey = turnKey
-                        performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
-                        delay(200L)
+                    if (result == null || result.bestMove.length < 4) {
+                        lastTurnKey = ""
+                        OverlayHelperService.instance?.getOverlayView()?.clearArrow()
+                        return@withContext
+                    }
+
+                    lastProgressAt = System.currentTimeMillis()
+                    val overlay = OverlayHelperService.instance?.getOverlayView()
+                    if (showArrow) {
+                        overlay?.updateState(boardRect, result.bestMove, isFlipped, result.evalText, result.whiteRatio)
+                    } else {
                         overlay?.clearArrow()
+                    }
+
+                    if (autoMove && movedTurnKey != turnKey) {
+                        delay(delayMs)
+                        if (lastTurnKey == turnKey && movedTurnKey != turnKey) {
+                            movedTurnKey = turnKey
+                            performSwipeMove(result.bestMove, boardRect, sqSize, isFlipped)
+                            lastProgressAt = System.currentTimeMillis()
+                            delay(200L)
+                            overlay?.clearArrow()
+                        }
+                    }
+                }
+            } finally {
+                withContext(Dispatchers.Main) {
+                    if (activeRequestKey == turnKey) {
+                        activeRequestKey = ""
+                        activeRequestStartedAt = 0L
                     }
                 }
             }
