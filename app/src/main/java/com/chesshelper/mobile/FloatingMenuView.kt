@@ -43,7 +43,6 @@ class FloatingMenuView(
         }
         setPadding(pad, pad, pad, pad)
 
-        // Заголовок окна (как окно на ПК: перетаскивание + свернуть/развернуть)
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -74,12 +73,11 @@ class FloatingMenuView(
         header.addView(btnToggleSize)
         addView(header)
 
-        // Содержимое окна
+        val bodyTopMargin = (8 * density).toInt()
         bodyContainer = LinearLayout(context).apply {
             orientation = VERTICAL
-            val topMargin = (8 * density).toInt()
             layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = topMargin
+                setMargins(0, bodyTopMargin, 0, 0)
             }
         }
 
@@ -110,14 +108,14 @@ class FloatingMenuView(
         }
         bodyContainer.addView(swAutoMove)
 
+        val btnTopMargin = (6 * density).toInt()
         val btnRescan = Button(context).apply {
             text = "Обновить ход"
             textSize = 12f
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#1E293B"))
-            val topPad = (6 * density).toInt()
             layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = topPad
+                setMargins(0, btnTopMargin, 0, 0)
             }
             setOnClickListener {
                 onRescanClick(true)
